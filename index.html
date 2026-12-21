@@ -57,12 +57,23 @@
             align-items: center;
             width: 100%;
             margin-bottom: 16px;
+            gap: 8px;
         }
 
         h1 {
             font-size: 1.5rem;
             font-weight: 600;
             letter-spacing: 0.5px;
+        }
+
+        .best-time {
+            font-size: 0.85rem;
+            font-weight: 600;
+            background-color: #334155;
+            padding: 4px 10px;
+            border-radius: 6px;
+            color: #fbbf24;
+            white-space: nowrap;
         }
 
         .timer {
@@ -72,6 +83,13 @@
             padding: 4px 10px;
             border-radius: 6px;
             color: var(--text-color);
+            transition: background-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+        }
+
+        .timer.penalty {
+            background-color: #ef4444;
+            color: #ffffff;
+            box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.45);
         }
 
         .difficulty-selector {
@@ -271,6 +289,7 @@
     <div class="container">
         <div class="header-bar">
             <h1>SUDOKU</h1>
+            <div class="best-time" id="bestTimeDisplay">Best: --:--</div>
             <div class="timer" id="timerDisplay">00:00</div>
         </div>
         
@@ -326,7 +345,11 @@
 
         let timerSeconds = 0;
         let timerInterval = null;
+        let penaltyFlashTimeout = null;
         let gameActive = false;
+        let gameCompleted = false;
+
+        const CHECK_PENALTY_SECONDS = 10;
 
         const difficulties = {
             beginner: 42,
@@ -335,6 +358,55 @@
             hard: 28,
             extreme: 22
         };
+
+        function formatTime(totalSeconds) {
+            const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+            const seconds = String(totalSeconds % 60).padStart(2, '0');
+            return `${minutes}:${seconds}`;
+        }
+
+        function getBestTimeKey(diff) {
+            return `sudoku_best_${diff}`;
+        }
+
+        function updateBestTimeDisplay() {
+            const saved = localStorage.getItem(getBestTimeKey(currentDifficulty));
+            const el = document.getElementById('bestTimeDisplay');
+            if (saved !== null) {
+                el.innerText = `Best: ${formatTime(parseInt(saved, 10))}`;
+            } else {
+                el.innerText = 'Best: --:--';
+            }
+        }
+
+        function saveBestTimeIfRecord(seconds) {
+            const key = getBestTimeKey(currentDifficulty);
+            const saved = localStorage.getItem(key);
+            if (saved === null || seconds < parseInt(saved, 10)) {
+                localStorage.setItem(key, seconds);
+                updateBestTimeDisplay();
+                return true;
+            }
+            return false;
+        }
+
+        function flashTimerPenalty() {
+            const timerEl = document.getElementById('timerDisplay');
+            timerEl.classList.remove('penalty');
+            void timerEl.offsetWidth;
+            timerEl.classList.add('penalty');
+
+            clearTimeout(penaltyFlashTimeout);
+            penaltyFlashTimeout = setTimeout(() => {
+                timerEl.classList.remove('penalty');
+            }, 650);
+        }
+
+        function applyTimePenalty(seconds) {
+            timerSeconds += seconds;
+            updateTimerDisplay();
+            flashTimerPenalty();
+        }
 
         function startTimer() {
             clearInterval(timerInterval);
@@ -355,14 +427,12 @@
         }
 
         function updateTimerDisplay() {
-            const minutes = String(Math.floor(timerSeconds / 60)).padStart(2, '0');
-            const seconds = String(timerSeconds % 60).padStart(2, '0');
-            document.getElementById('timerDisplay').innerText = `${minutes}:${seconds}`;
+            document.getElementById('timerDisplay').innerText = formatTime(timerSeconds);
         }
 
         function confirmAndSetDifficulty(diff) {
             if (diff === currentDifficulty) return;
-            if (hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
+            if (!gameCompleted && hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
                 return;
             }
             setDifficulty(diff);
@@ -372,18 +442,19 @@
             currentDifficulty = diff;
             document.querySelectorAll('.diff-btn').forEach(btn => btn.classList.remove('active'));
             document.getElementById(`diff-${diff}`).classList.add('active');
+            updateBestTimeDisplay();
             newGame();
         }
 
         function confirmAndNewGame() {
-            if (hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
+            if (!gameCompleted && hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
                 return;
             }
             newGame();
         }
 
         function confirmAndResetGame() {
-            if (hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
+            if (!gameCompleted && hasProgress() && !confirm("This will erase your progress. Are you sure?")) {
                 return;
             }
             resetGame();
@@ -744,6 +815,7 @@
 
         function resetGame() {
             saveState();
+            gameCompleted = false;
             board = [...initialBoard];
             notes = Array(81).fill(0).map(() => new Set());
             updateBoardUI();
@@ -758,6 +830,7 @@
         }
 
         function newGame() {
+            gameCompleted = false;
             generateSudoku();
             historyStack = [];
             updateBoardUI();
@@ -775,6 +848,10 @@
         }
 
         function checkSolution(isAuto = false) {
+            if (!isAuto && gameActive) {
+                applyTimePenalty(CHECK_PENALTY_SECONDS);
+            }
+
             let hasErrors = false;
             const cells = document.querySelectorAll('.cell');
             
@@ -796,8 +873,10 @@
                 }
                 if (allCorrect) {
                     stopTimer();
+                    gameCompleted = true;
+                    const isNewBest = saveBestTimeIfRecord(timerSeconds);
                     msgEl.style.color = '#22c55e';
-                    msgEl.innerText = 'Well done!';
+                    msgEl.innerText = isNewBest ? 'Well done! New best time!' : 'Well done!';
                 } else {
                     msgEl.style.color = '#ef4444';
                     msgEl.innerText = 'There are errors in your solution.';
@@ -805,10 +884,10 @@
             } else if (!isAuto) {
                 if (hasErrors) {
                     msgEl.style.color = '#ef4444';
-                    msgEl.innerText = 'There are errors in your solution.';
+                    msgEl.innerText = 'There are errors in your solution (+10s).';
                 } else {
                     msgEl.style.color = '#3b82f6';
-                    msgEl.innerText = 'Looking good so far!';
+                    msgEl.innerText = 'Looking good so far! (+10s)';
                 }
             }
         }
@@ -867,6 +946,7 @@
         });
 
         createBoardUI();
+        updateBestTimeDisplay();
         newGame();
     </script>
 </body>
